@@ -23,6 +23,7 @@
 <div id="player"></div>
 <script>
   const v = new URLSearchParams(location.search).get('v')
+  const clean = new URLSearchParams(location.search).get('clean') === '1' // B557: no YouTube chrome, captions off
   const send = (m) => { if (parent !== window) parent.postMessage(Object.assign({ mg: m.mg }, m), '*') }
   const stamp = () => performance.timeOrigin + performance.now()
   let p = null, last = null, ad = false, videoDuration = null
@@ -41,9 +42,12 @@
   window.onYouTubeIframeAPIReady = () => {
     p = new YT.Player('player', {
       width: '100%', height: '100%', videoId: v,
-      playerVars: { playsinline: 1, rel: 0 },
+      playerVars: clean
+        ? { playsinline: 1, controls: 0, disablekb: 1, cc_load_policy: 0, iv_load_policy: 3, rel: 0, fs: 0, modestbranding: 1 }
+        : { playsinline: 1, rel: 0 },
       events: {
         onReady: () => {
+          if (clean) { try { p.unloadModule('captions') } catch (e) {} try { p.setOption('captions', 'track', {}) } catch (e) {} }
           videoDuration = p.getDuration() || videoDuration
           send({ mg: 'ready', duration: p.getDuration(), rates: p.getAvailablePlaybackRates() })
           setInterval(() => {
