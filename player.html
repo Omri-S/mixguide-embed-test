@@ -4,7 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FaderCut player</title>
-<style>html, body { margin: 0; height: 100%; background: #000; } #player { width: 100%; height: 100%; }</style>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; } #player { width: 100%; height: 100%; }
+  /* B557b (?clean=1): YouTube draws its title bar (avatar, title, channel), the big play / replay button, "Watch on
+     YouTube" and "More videos" over the picture before the first play (unstarted / cued) and at the end; no player
+     parameter turns them off any more (with controls=0 nothing of it shows while playing or paused). The video's
+     own thumbnail covers the player in exactly those states. The YouTube iframe itself is never resized, moved or
+     clipped: an earlier variant made it taller than the box and clipped it, and the owner's Mac app went white on
+     play (GPU 'ProduceOverlay ... non-existent mailbox' / 'Invalid mailbox'), so the video layer is left alone. */
+  #cover { display: none; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: #000 center / cover no-repeat; }
+  body.clean.cover #cover { display: block; }
+</style>
 </head>
 <body>
 <!-- The official YouTube IFrame player on a public https page, for an app that frames this page.
@@ -20,10 +30,17 @@
                          Detected from the player's progress messages (progressState: seeking not allowed, or a
                          duration other than the video's); undocumented, so absent signals = no ads detected.
      Commands from the framing window only: {mg: 'cmd', cmd: 'play' | 'pause' | 'seek' | 'rate' | 'mute' | 'unmute', arg} -->
-<div id="player"></div>
+<div id="player"></div><div id="cover"></div>
 <script>
   const v = new URLSearchParams(location.search).get('v')
   const clean = new URLSearchParams(location.search).get('clean') === '1' // B557: no YouTube chrome, captions off
+  if (clean) document.body.classList.add('clean', 'cover')
+  if (clean && /^[\w-]{6,20}$/.test(v || '')) {  // maxresdefault is missing for some videos (a 120 px grey stub): fall back to hqdefault
+    const img = new Image()
+    img.onload = () => { document.getElementById('cover').style.backgroundImage = `url(${img.naturalWidth > 120 ? img.src : 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg'})` }
+    img.src = 'https://i.ytimg.com/vi/' + v + '/maxresdefault.jpg'
+  }
+  const noCaptions = () => { try { p.unloadModule('captions') } catch (e) {} try { p.setOption('captions', 'track', {}) } catch (e) {} }
   const send = (m) => { if (parent !== window) parent.postMessage(Object.assign({ mg: m.mg }, m), '*') }
   const stamp = () => performance.timeOrigin + performance.now()
   let p = null, last = null, ad = false, videoDuration = null
@@ -47,7 +64,7 @@
         : { playsinline: 1, rel: 0 },
       events: {
         onReady: () => {
-          if (clean) { try { p.unloadModule('captions') } catch (e) {} try { p.setOption('captions', 'track', {}) } catch (e) {} }
+          if (clean) noCaptions()
           videoDuration = p.getDuration() || videoDuration
           send({ mg: 'ready', duration: p.getDuration(), rates: p.getAvailablePlaybackRates() })
           setInterval(() => {
@@ -56,7 +73,15 @@
             if (pos !== last) { last = pos; send({ mg: 'pos', pos, at: stamp() }) }
           }, 20)
         },
-        onStateChange: (e) => send({ mg: 'state', state: e.data, duration: p.getDuration() }),
+        onStateChange: (e) => {
+          if (clean) {
+            // cover while unstarted (-1), cued (5) or ended (0); off once it plays (1) or pauses (2); buffering (3) keeps it as it is
+            if (e.data === 1 || e.data === 2) document.body.classList.remove('cover')
+            else if (e.data === -1 || e.data === 5 || e.data === 0) document.body.classList.add('cover')
+            if (e.data === 1) noCaptions()  // the captions module (auto captions too) loads with playback, so unload it again here
+          }
+          send({ mg: 'state', state: e.data, duration: p.getDuration() })
+        },
         onPlaybackRateChange: (e) => send({ mg: 'rate', rate: e.data }),
         onError: (e) => send({ mg: 'error', code: e.data }),
       },
